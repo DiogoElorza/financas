@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f6e56">
+<title>Finanças</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <button id="mPrev" aria-label="Mês anterior">‹</button>
+  <h1 id="mLabel">—</h1>
+  <button id="mNext" aria-label="Próximo mês">›</button>
+</header>
+
+<main>
+  <!-- RESUMO -->
+  <section id="v-resumo" class="view">
+    <div class="kpis">
+      <div class="kpi"><span>Gastos</span><b id="kGastos">—</b></div>
+      <div class="kpi"><span>Entradas</span><b id="kEntradas">—</b></div>
+      <div class="kpi"><span>Saldo do mês</span><b id="kSaldo">—</b></div>
+    </div>
+    <div id="alertas"></div>
+    <h2>Por categoria</h2>
+    <div id="porCat" class="card"></div>
+    <h2>Por conta / cartão</h2>
+    <div id="porFonte" class="card"></div>
+    <h2>Maiores gastos</h2>
+    <div id="maiores" class="card"></div>
+  </section>
+
+  <!-- LANÇAMENTOS -->
+  <section id="v-lanc" class="view" hidden>
+    <div class="filtros">
+      <input id="fBusca" type="search" placeholder="Buscar descrição">
+      <select id="fCat"></select>
+    </div>
+    <div id="lista"></div>
+    <button class="fab" id="btnNovo" aria-label="Novo lançamento">+</button>
+  </section>
+
+  <!-- SINCRONIZAR / IMPORTAR -->
+  <section id="v-sync" class="view" hidden>
+    <h2>Conexão automática (Meu Pluggy)</h2>
+    <div class="card">
+      <p id="syncInfo" class="muted">—</p>
+      <button id="btnSync" class="primary">Sincronizar agora</button>
+      <pre id="syncLog" class="log"></pre>
+    </div>
+    <h2>Importar arquivo</h2>
+    <div class="card">
+      <p class="muted">CSV do Nubank (conta ou fatura), OFX (Bradesco e outros) ou PDF de fatura (Daycoval).</p>
+      <label>Conta/cartão
+        <select id="impFonte"></select>
+      </label>
+      <label id="impMesWrap">Mês de vencimento da fatura (para PDF sem ano)
+        <input id="impMes" type="month">
+      </label>
+      <input id="impArq" type="file" accept=".csv,.ofx,.qfx,.pdf,.txt">
+      <pre id="impLog" class="log"></pre>
+    </div>
+  </section>
+
+  <!-- AJUSTES -->
+  <section id="v-ajustes" class="view" hidden>
+    <h2>Orçamento mensal por categoria</h2>
+    <div id="orcList" class="card"></div>
+
+    <h2>Regras de categorização</h2>
+    <div class="card">
+      <p class="muted">Palavra da descrição → categoria. As suas regras valem antes das padrão.</p>
+      <div class="row">
+        <input id="rKw" placeholder="ex.: POSTO TREVO">
+        <select id="rCat"></select>
+        <button id="rAdd">Adicionar</button>
+      </div>
+      <div id="regrasList"></div>
+      <button id="btnRecat">Recategorizar tudo (mantém as manuais)</button>
+    </div>
+
+    <h2>Contas e cartões</h2>
+    <div id="fontesList" class="card"></div>
+
+    <h2>Meu Pluggy (chaves ficam só neste celular)</h2>
+    <div class="card">
+      <label>Client ID <input id="pId" autocomplete="off"></label>
+      <label>Client Secret <input id="pSecret" type="password" autocomplete="off"></label>
+      <label>Item IDs (um por linha: Nubank, Bradesco, Daycoval)
+        <textarea id="pItems" rows="3"></textarea></label>
+      <button id="pSalvar" class="primary">Salvar</button>
+    </div>
+
+    <h2>Backup</h2>
+    <div class="card row">
+      <button id="bkExp">Exportar backup</button>
+      <label class="btnlike">Restaurar <input id="bkImp" type="file" accept=".json" hidden></label>
+      <button id="bkCsv">Exportar CSV</button>
+    </div>
+  </section>
+</main>
+
+<nav>
+  <button data-v="resumo" class="on">Resumo</button>
+  <button data-v="lanc">Lançamentos</button>
+  <button data-v="sync">Sincronizar</button>
+  <button data-v="ajustes">Ajustes</button>
+</nav>
+
+<dialog id="dlg">
+  <form method="dialog" id="dlgForm">
+    <h3 id="dlgTit">Lançamento</h3>
+    <label>Data <input id="dData" type="date" required></label>
+    <label>Descrição <input id="dDesc" required></label>
+    <label>Valor (gasto = negativo) <input id="dValor" inputmode="decimal" required></label>
+    <label>Categoria <select id="dCat"></select></label>
+    <label>Conta/cartão <select id="dFonte"></select></label>
+    <label class="chk"><input id="dRegra" type="checkbox"> Criar regra: sempre usar esta categoria para esta descrição</label>
+    <menu>
+      <button value="del" id="dDel" class="danger">Excluir</button>
+      <button value="cancel">Cancelar</button>
+      <button value="ok" class="primary">Salvar</button>
+    </menu>
+  </form>
+</dialog>
+
+<script src="parsers.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
