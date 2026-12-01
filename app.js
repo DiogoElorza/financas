@@ -408,6 +408,16 @@ function toast(msg) {
   document.body.appendChild(t); setTimeout(() => t.remove(), 3000);
 }
 
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
+const APP_VERSION = '3 (01/12/2026)';
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  const hadSW = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update(); });
+  });
+  let reloaded = false;   // versão nova assumiu: recarrega uma vez para já usar os arquivos novos
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW && !reloaded) { reloaded = true; location.reload(); } });
+}
+{ const v = document.createElement('p'); v.className = 'muted'; v.style.textAlign = 'center';
+  v.textContent = 'Versão do app: ' + APP_VERSION; $('#v-ajustes').appendChild(v); }
 render();
 autoSync();
