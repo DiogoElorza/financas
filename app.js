@@ -54,7 +54,7 @@ function render() {
   const [y, m] = cur.split('-').map(Number);
   const lbl = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
   $('#mLabel').textContent = lbl[0].toUpperCase() + lbl.slice(1);
-  renderResumo(); renderLista(); renderSync(); renderAjustes();
+  renderAlerts(); renderResumo(); renderLista(); renderSync(); renderAjustes();
 }
 
 /* ---------- resumo ---------- */
@@ -218,14 +218,15 @@ function renderAjustes() {
 $('#pSalvar').onclick = () => {
   const items = $('#pItems').value.split(/\s+/).map(s => s.trim()).filter(Boolean);
   localStorage.setItem(PKEY, JSON.stringify({ clientId: $('#pId').value.trim(), clientSecret: $('#pSecret').value.trim(), items }));
-  toast('Chaves salvas neste aparelho.'); renderSync();
+  toast('Chaves salvas. Sincronizando…'); renderSync(); sync(false);
 };
 
 /* ---------- Pluggy ---------- */
 function renderSync() {
   const p = pcfg();
   $('#syncInfo').textContent = !p.clientId ? 'Configure as chaves do Meu Pluggy em Ajustes.'
-    : `${(p.items || []).length} conexão(ões) configurada(s). Última sincronização: ${S.lastSync ? new Date(S.lastSync).toLocaleString('pt-BR') : 'nunca'}.`;
+    : syncing ? 'Sincronizando…'
+    : `${(p.items || []).length} conexão(ões). Sincroniza sozinho ao abrir o app (a cada ${AUTO_H} h). Última: ${S.lastSync ? new Date(S.lastSync).toLocaleString('pt-BR') : 'nunca'}.`;
   fillSelect($('#impFonte'), S.sources.map(s => [s.id, s.name]), $('#impFonte').value || 'nu-cartao');
   if (!$('#impMes').value) $('#impMes').value = cur;
 }
@@ -238,52 +239,104 @@ async function pj(path, opt = {}, key) {
   return body;
 }
 
-$('#btnSync').onclick = async () => {
-  const p = pcfg(); $('#syncLog').textContent = '';
-  if (!p.clientId || !p.clientSecret || !(p.items || []).length) { log('#syncLog', 'Faltam Client ID, Client Secret ou Item IDs (Ajustes).'); return; }
-  $('#btnSync').disabled = true;
+const AUTO_H = 3;                       // sincroniza sozinho se a última foi há mais de 3 h
+const ST_MSG = {
+  LOGIN_ERROR: 'a autorização foi recusada ou expirou',
+  OUTDATED: 'a conexão está desatualizada (o banco não respondeu)',
+  WAITING_USER_INPUT: 'o banco está pedindo uma confirmação sua',
+  WAITING_USER_ACTION: 'o banco está pedindo uma confirmação sua',
+};
+let syncing = false;
+
+async function sync(auto) {
+  const p = pcfg();
+  if (syncing) return;
+  if (!p.clientId || !p.clientSecret || !(p.items || []).length) {
+    if (!auto) log('#syncLog', 'Faltam Client ID, Client Secret ou Item IDs (Ajustes).');
+    return;
+  }
+  syncing = true; $('#btnSync').disabled = true; $('#syncLog').textContent = '';
+  $('#syncInfo').textContent = 'Sincronizando…';
+  const alerts = []; let novos = 0, atual = 0, okItems = 0;
   try {
     const { apiKey } = await pj('/auth', { method: 'POST', body: JSON.stringify({ clientId: p.clientId, clientSecret: p.clientSecret }) });
     const since = S.lastSync ? new Date(new Date(S.lastSync).getTime() - 20 * 864e5) : new Date(Date.now() - 365 * 864e5);
     const dateFrom = since.toISOString().slice(0, 10);
-    let novos = 0, atual = 0;
     for (const itemId of p.items) {
-      const item = await pj(`/items/${itemId}`, {}, apiKey);
-      log('#syncLog', `${item.connector?.name || itemId}: status ${item.status}${item.lastUpdatedAt ? ', dados de ' + new Date(item.lastUpdatedAt).toLocaleString('pt-BR') : ''}`);
-      const accs = (await pj(`/accounts?itemId=${itemId}`, {}, apiKey)).results || [];
-      for (const a of accs) {
-        const sid = 'p:' + a.id;
-        let s = S.sources.find(x => x.id === sid);
-        if (!s) {
-          s = { id: sid, name: `${item.connector?.name || 'Banco'} ${a.type === 'CREDIT' ? 'cartão' : 'conta'}${a.number ? ' ' + String(a.number).slice(-4) : ''}`, kind: a.type === 'CREDIT' ? 'cartao' : 'conta', pluggy: true };
-          S.sources.push(s);
+      try {                                   // um banco com problema não impede os outros
+        const item = await pj(`/items/${itemId}`, {}, apiKey);
+        const nome = item.connector?.name || itemId;
+        log('#syncLog', `${nome}: status ${item.status}${item.lastUpdatedAt ? ', dados de ' + new Date(item.lastUpdatedAt).toLocaleString('pt-BR') : ''}`);
+        if (ST_MSG[item.status]) alerts.push(`${nome}: ${ST_MSG[item.status]}. Abra o meu.pluggy.ai e reconecte esse banco.`);
+        const exp = item.consentExpiresAt && new Date(item.consentExpiresAt);
+        if (exp) {
+          const dias = Math.ceil((exp - Date.now()) / 864e5);
+          if (dias <= 15) alerts.push(`${nome}: a autorização ${dias > 0 ? 'vence em ' + dias + ' dia(s)' : 'venceu'} (${exp.toLocaleDateString('pt-BR')}). Renove no meu.pluggy.ai.`);
         }
-        let path = `/v2/transactions?accountId=${a.id}&dateFrom=${dateFrom}`, n = 0;
-        while (path) {
-          const pg = await pj(path, {}, apiKey);
-          for (const t of pg.results || []) {
-            let amt = t.amountInAccountCurrency != null ? t.amountInAccountCurrency : t.amount;
-            if (s.kind === 'cartao') amt = -amt;            // Pluggy: compra no cartão vem positiva
-            if (s.invert) amt = -amt;
-            const cc = t.creditCardMetadata;
-            let desc = t.description || t.descriptionRaw || '(sem descrição)';
-            if (cc && cc.totalInstallments > 1 && !/\d+\/\d+/.test(desc)) desc += ` ${cc.installmentNumber}/${cc.totalInstallments}`;
-            const tx = { id: 'p' + t.id, source: sid, date: P.parseDate(t.date), desc, amount: Math.round(amt * 100) / 100, ext: t.category || '', pending: t.status === 'PENDING' };
-            const old = S.txs.find(x => x.id === tx.id);
-            if (old) { const keep = old.manualCat ? old.cat : null; Object.assign(old, tx); old.cat = keep || catFor(old); atual++; }
-            else { tx.cat = catFor(tx); S.txs.push(tx); novos++; }
-            n++;
+        const accs = (await pj(`/accounts?itemId=${itemId}`, {}, apiKey)).results || [];
+        for (const a of accs) {
+          const sid = 'p:' + a.id;
+          let s = S.sources.find(x => x.id === sid);
+          if (!s) {
+            s = { id: sid, name: `${item.connector?.name || 'Banco'} ${a.type === 'CREDIT' ? 'cartão' : 'conta'}${a.number ? ' ' + String(a.number).slice(-4) : ''}`, kind: a.type === 'CREDIT' ? 'cartao' : 'conta', pluggy: true };
+            S.sources.push(s);
           }
-          path = pg.next ? '/v2/transactions' + pg.next : null;
+          let path = `/v2/transactions?accountId=${a.id}&dateFrom=${dateFrom}`, n = 0;
+          while (path) {
+            const pg = await pj(path, {}, apiKey);
+            for (const t of pg.results || []) {
+              let amt = t.amountInAccountCurrency != null ? t.amountInAccountCurrency : t.amount;
+              if (s.kind === 'cartao') amt = -amt;            // Pluggy: compra no cartão vem positiva
+              if (s.invert) amt = -amt;
+              const cc = t.creditCardMetadata;
+              let desc = t.description || t.descriptionRaw || '(sem descrição)';
+              if (cc && cc.totalInstallments > 1 && !/\d+\/\d+/.test(desc)) desc += ` ${cc.installmentNumber}/${cc.totalInstallments}`;
+              const tx = { id: 'p' + t.id, source: sid, date: P.parseDate(t.date), desc, amount: Math.round(amt * 100) / 100, ext: t.category || '', pending: t.status === 'PENDING' };
+              const old = S.txs.find(x => x.id === tx.id);
+              if (old) { const keep = old.manualCat ? old.cat : null; Object.assign(old, tx); old.cat = keep || catFor(old); atual++; }
+              else { tx.cat = catFor(tx); S.txs.push(tx); novos++; }
+              n++;
+            }
+            path = pg.next ? '/v2/transactions' + pg.next : null;
+          }
+          log('#syncLog', `  ${s.name}: ${n} lançamento(s) desde ${dateFrom.split('-').reverse().join('/')}`);
         }
-        log('#syncLog', `  ${s.name}: ${n} lançamento(s) desde ${dateFrom.split('-').reverse().join('/')}`);
+        okItems++;
+      } catch (e) {
+        log('#syncLog', `${itemId}: erro ${e.message}`);
+        alerts.push(/^40[0134]/.test(e.message) ? `Item ${itemId.slice(0, 8)}…: não encontrado nesta aplicação do Pluggy. Confira o Item ID em Ajustes.` : `Item ${itemId.slice(0, 8)}…: ${e.message}`);
       }
     }
-    S.lastSync = new Date().toISOString(); save(); render();
+    if (okItems) S.lastSync = new Date().toISOString();
     log('#syncLog', `Pronto: ${novos} novo(s), ${atual} atualizado(s).`);
-  } catch (e) { log('#syncLog', 'Erro: ' + e.message); }
-  $('#btnSync').disabled = false;
-};
+  } catch (e) {
+    log('#syncLog', 'Erro: ' + e.message);
+    alerts.push(/^(400|401|403)/.test(e.message) ? 'Client ID ou Client Secret recusados pelo Pluggy. Confira em Ajustes.'
+      : 'Sem conexão com o Pluggy agora. O app tenta de novo na próxima abertura.');
+  }
+  S.alerts = alerts; save();
+  syncing = false; $('#btnSync').disabled = false; render();
+  if (novos) toast(`${novos} lançamento(s) novo(s) sincronizado(s).`);
+  else if (auto && alerts.length) toast('Sincronização com pendência: veja o aviso no Resumo.');
+}
+$('#btnSync').onclick = () => sync(false);
+
+function autoSync() {
+  const p = pcfg();
+  if (!p.clientId || !navigator.onLine) return;
+  if (S.lastSync && Date.now() - new Date(S.lastSync) < AUTO_H * 36e5) return;
+  sync(true);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoSync(); });
+window.addEventListener('online', autoSync);
+
+function renderAlerts() {
+  let box = $('#alertas');
+  if (!box) { box = document.createElement('div'); box.id = 'alertas'; $('#v-resumo').prepend(box); }
+  const p = pcfg(), al = (S.alerts || []).slice();
+  if (!p.clientId) al.unshift('Conexão automática ainda não configurada: preencha as chaves do Meu Pluggy em Ajustes (uma vez só).');
+  box.innerHTML = al.map(m => `<div class="alerta">⚠ ${esc(m)}</div>`).join('');
+}
 
 /* ---------- importação de arquivo ---------- */
 let pdfjs = null;
@@ -357,3 +410,4 @@ function toast(msg) {
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
 render();
+autoSync();

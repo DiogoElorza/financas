@@ -1,5 +1,5 @@
 // Cache do app para abrir sem internet. Ao mudar os arquivos, suba a versão.
-const V = 'fin-v1';
+const V = 'fin-v2';
 const FILES = ['./', 'index.html', 'style.css', 'parsers.js', 'app.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())));
